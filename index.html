@@ -716,3 +716,321 @@
       board = Array.from({ length: 8 }, () => Array(8).fill(null));
       for (let c = 0; c < 8; c++) {
         board[0][c] = { type: INITIAL_SETUP.blackBack[c], color: 'b' };
+            function initGame() {
+      board = Array.from({ length: 8 }, () => Array(8).fill(null));
+      for (let c = 0; c < 8; c++) {
+        board[0][c] = { type: INITIAL_SETUP.blackBack[c], color: 'b' };
+        board[1][c] = { type: INITIAL_SETUP.blackPawn[c], color: 'b' };
+        board[6][c] = { type: INITIAL_SETUP.whitePawn[c], color: 'w' };
+        board[7][c] = { type: INITIAL_SETUP.whiteBack[c], color: 'w' };
+      }
+      turn = 'w';
+      selected = null;
+      validActions = [];
+      laserMode = false;
+      gameOver = false;
+      laserBtn.classList.remove('laser-active');
+      updateStatus('Твой ход (Белые)', 'Выбери фигуру или лазер');
+      renderBoard();
+    }
+
+    function updateStatus(main, sub = '') {
+      turnText.textContent = main;
+      infoText.textContent = sub;
+    }
+
+    function toggleLaser() {
+      if (gameOver || turn !== 'w') return;
+      laserMode = !laserMode;
+      selected = null;
+      validActions = [];
+      laserBtn.classList.toggle('laser-active', laserMode);
+      updateStatus(
+        laserMode ? '⚡ РЕЖИМ ЛАЗЕРА' : 'Твой ход (Белые)',
+        laserMode ? 'Нажми на врага!' : 'Лазер готов'
+      );
+      renderBoard();
+    }
+
+    function inBounds(r, c) {
+      return r >= 0 && r < 8 && c >= 0 && c < 8;
+    }
+
+    function getActions(r, c) {
+      const piece = board[r][c];
+      if (!piece) return [];
+      const def = PIECE_DEFS[piece.type];
+      const actions = [];
+      const enemy = piece.color === 'w' ? 'b' : 'w';
+
+      const slideDirs = [];
+      if (def.moves.includes('rook')) slideDirs.push([-1,0],[1,0],[0,-1],[0,1]);
+      if (def.moves.includes('bishop')) slideDirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+
+      for (const [dr, dc] of slideDirs) {
+        let nr = r + dr, nc = c + dc;
+        const crushed = [];
+        while (inBounds(nr, nc)) {
+          const target = board[nr][nc];
+          if (!target) {
+            actions.push({ r: nr, c: nc, kind: 'move', crushed: [...crushed] });
+          } else if (def.bulldozer) {
+            if (target.type === 'K') break;
+            crushed.push({ r: nr, c: nc });
+            actions.push({ r: nr, c: nc, kind: 'move', crushed: [...crushed] });
+          } else {
+            if (target.color === enemy) {
+              actions.push({ r: nr, c: nc, kind: 'move', crushed: [] });
+            }
+            break;
+          }
+          nr += dr;
+          nc += dc;
+        }
+      }
+
+      if (def.moves.includes('knight')) {
+        const jumps = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+        for (const [dr, dc] of jumps) {
+          const nr = r + dr, nc = c + dc;
+          if (!inBounds(nr, nc)) continue;
+          const target = board[nr][nc];
+          if (!target || target.color === enemy) {
+            actions.push({ r: nr, c: nc, kind: 'move', crushed: [] });
+          }
+        }
+      }
+
+      if (def.moves.includes('king')) {
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            if (!dr && !dc) continue;
+            const nr = r + dr, nc = c + dc;
+            if (!inBounds(nr, nc)) continue;
+            const target = board[nr][nc];
+            if (!target || target.color === enemy) {
+              actions.push({ r: nr, c: nc, kind: 'move', crushed: [] });
+            }
+          }
+        }
+      }
+
+      if (def.moves.includes('pawn')) {
+        const dir = piece.color === 'w' ? -1 : 1;
+        const startRow = piece.color === 'w' ? 6 : 1;
+        if (inBounds(r + dir, c) && !board[r + dir][c]) {
+          actions.push({ r: r + dir, c, kind: 'move', crushed: [] });
+          if (r === startRow && !board[r + 2 * dir][c]) {
+            actions.push({ r: r + 2 * dir, c, kind: 'move', crushed: [] });
+          }
+        }
+        for (const dc of [-1, 1]) {
+          const nr = r + dir, nc = c + dc;
+          if (inBounds(nr, nc) && board[nr][nc] && board[nr][nc].color === enemy) {
+            actions.push({ r: nr, c: nc, kind: 'move', crushed: [] });
+          }
+        }
+      }
+
+      if (def.sniper) {
+        for (let tr = 0; tr < 8; tr++) {
+          for (let tc = 0; tc < 8; tc++) {
+            const target = board[tr][tc];
+            if (target && target.color === enemy && target.type !== 'K') {
+              actions.push({ r: tr, c: tc, kind: 'snipe', crushed: [] });
+            }
+          }
+        }
+      }
+
+      return actions;
+    }
+
+    function spawnExplosion(r, c, emoji = '💥') {
+      const el = document.createElement('div');
+      el.className = 'explosion';
+      el.textContent = emoji;
+      el.style.left = `${(c + 0.5) * 12.5}%`;
+      el.style.top = `${(r + 0.5) * 12.5}%`;
+      fxLayer.appendChild(el);
+      setTimeout(() => el.remove(), 550);
+    }
+
+    function fireLaserAt(r, c) {
+      const beam = document.createElement('div');
+      beam.className = 'laser-beam';
+      beam.style.left = `${(c + 0.5) * 12.5}%`;
+      beam.style.top = '0';
+      beam.style.height = `${(r + 0.5) * 12.5}%`;
+      fxLayer.appendChild(beam);
+      setTimeout(() => beam.remove(), 500);
+      spawnExplosion(r, c, '🔥');
+    }
+
+    function handleSquareClick(r, c) {
+      if (gameOver || turn !== 'w') return;
+
+      if (laserMode) {
+        const target = board[r][c];
+        if (target && target.color === 'b') {
+          if (target.type === 'K') {
+            updateStatus('⛔ Короля нельзя испепелить!', 'Выбери другую цель');
+            return;
+          }
+          fireLaserAt(r, c);
+          board[r][c] = null;
+          laserMode = false;
+          laserBtn.classList.remove('laser-active');
+          updateStatus('Твой ход (Белые)', 'Цель испепелена лазером!');
+          renderBoard();
+        }
+        return;
+      }
+
+      if (selected) {
+        const act = validActions.find(a => a.r === r && a.c === c);
+        if (act) {
+          executeAction(selected.r, selected.c, act);
+          return;
+        }
+      }
+
+      const clicked = board[r][c];
+      if (clicked && clicked.color === 'w') {
+        selected = { r, c };
+        validActions = getActions(r, c);
+        updateStatus(`Выбран: ${PIECE_DEFS[clicked.type].name}`, `Доступно действий: ${validActions.length}`);
+        renderBoard();
+      } else {
+        selected = null;
+        validActions = [];
+        renderBoard();
+      }
+    }
+
+    function executeAction(fr, fc, act) {
+      const piece = board[fr][fc];
+
+      if (act.kind === 'snipe') {
+        spawnExplosion(act.r, act.c, '🎯');
+        board[act.r][act.c] = null;
+      } else {
+        if (act.crushed && act.crushed.length > 0) {
+          act.crushed.forEach(pos => {
+            if (board[pos.r][pos.c]) spawnExplosion(pos.r, pos.c, '💥');
+            board[pos.r][pos.c] = null;
+          });
+        }
+        const captured = board[act.r][act.c];
+        board[act.r][act.c] = piece;
+        board[fr][fc] = null;
+
+        if (piece.type === 'P' && (act.r === 0 || act.r === 7)) {
+          piece.type = 'Q';
+        }
+
+        if (captured && captured.type === 'K') {
+          endGame(piece.color === 'w' ? '🏆 Победа! Король врага повержен!' : '💀 Поражение! Твой король пал.');
+          return;
+        }
+      }
+
+      selected = null;
+      validActions = [];
+      renderBoard();
+
+      if (!findKing('b')) {
+        endGame('🏆 Победа! Король врага уничтожен!');
+        return;
+      }
+
+      turn = turn === 'w' ? 'b' : 'w';
+      if (turn === 'b') {
+        updateStatus('Ход соперника...', 'Бот думает');
+        setTimeout(botMove, 380);
+      } else {
+        updateStatus('Твой ход (Белые)', 'Лазер готов');
+      }
+    }
+
+    function findKing(color) {
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] && board[r][c].color === color && board[r][c].type === 'K') return { r, c };
+        }
+      }
+      return null;
+    }
+
+    function botMove() {
+      if (gameOver) return;
+      const allMoves = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          if (board[r][c] && board[r][c].color === 'b') {
+            const acts = getActions(r, c);
+            acts.forEach(a => allMoves.push({ fr: r, fc: c, act: a }));
+          }
+        }
+      }
+
+      if (allMoves.length === 0) {
+        endGame('🏆 Победа! У соперника не осталось ходов.');
+        return;
+      }
+
+      allMoves.sort((a, b) => {
+        const targetA = board[a.act.r][a.act.c] ? 10 : 0;
+        const targetB = board[b.act.r][b.act.c] ? 10 : 0;
+        return (targetB - targetA) + (Math.random() - 0.5);
+      });
+
+      const chosen = allMoves[0];
+      executeAction(chosen.fr, chosen.fc, chosen.act);
+    }
+
+    function endGame(msg) {
+      gameOver = true;
+      selected = null;
+      validActions = [];
+      renderBoard();
+      updateStatus(msg, 'Нажми «Новая партия»');
+    }
+
+    function renderBoard() {
+      boardEl.innerHTML = '';
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const sq = document.createElement('div');
+          sq.className = `sq ${(r + c) % 2 === 0 ? 'light' : 'dark'}`;
+
+          if (selected && selected.r === r && selected.c === c) {
+            sq.classList.add('selected');
+          }
+
+          const act = validActions.find(a => a.r === r && a.c === c);
+          if (act) {
+            sq.classList.add(act.kind === 'snipe' ? 'valid-snipe' : 'valid-move');
+          }
+
+          const p = board[r][c];
+          if (p) {
+            const def = PIECE_DEFS[p.type];
+            const span = document.createElement('span');
+            span.className = `piece ${p.color === 'w' ? 'white' : 'black'}`;
+            span.textContent = p.color === 'w' ? def.iconW : def.iconB;
+            sq.appendChild(span);
+          }
+
+          sq.onclick = () => handleSquareClick(r, c);
+          boardEl.appendChild(sq);
+        }
+      }
+    }
+
+    renderLegend();
+    initGame();
+  </script>
+</body>
+</html>
+
