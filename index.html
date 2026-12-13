@@ -1,1 +1,243 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Super Chess: Меганайт и Быки</title>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-tap-highlight-color:transparent}
+body{margin:0;padding:10px;background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;flex-direction:column;align-items:center}
+h1{margin:4px 0 8px;font-size:1.25rem}
+.bar,.btns,.card{width:100%;max-width:420px;margin-bottom:8px}
+.bar{background:#1e293b;padding:8px 12px;border-radius:10px;display:flex;justify-content:space-between;font-weight:700;font-size:.88rem}
+.btns{display:flex;gap:8px}
+button{flex:1;padding:10px;border:none;border-radius:10px;background:#1e293b;color:#fff;font-weight:700;font-size:.9rem;border:1px solid #334155}
+.wrap{position:relative;width:100%;max-width:420px;aspect-ratio:1/1;border:3px solid #334155;border-radius:10px;overflow:hidden}
+.shake{animation:shk .28s ease-in-out}
+@keyframes shk{0%,100%{transform:translate(0,0)}25%{transform:translate(-6px,5px)}50%{transform:translate(6px,-5px)}75%{transform:translate(-5px,-4px)}}
+.board{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:100%;height:100%}
+.sq{position:relative;display:flex;align-items:center;justify-content:center;font-size:clamp(22px,7vw,35px)}
+.l{background:#e2e8f0}.d{background:#64748b}
+.sel::after{content:"";position:absolute;inset:0;background:rgba(56,189,248,.55)}
+.mov::after{content:"";position:absolute;inset:0;background:radial-gradient(circle,#16a34a 24%,transparent 26%)}
+#fx{position:absolute;inset:0;pointer-events:none;z-index:10;overflow:hidden}
+.boom{position:absolute;font-size:30px;transform:translate(-50%,-50%);animation:bm .6s forwards}
+@keyframes bm{to{transform:translate(-50%,-50%) scale(1.9);opacity:0}}
+.fly{position:absolute;font-size:30px;transform:translate(-50%,-50%);animation:fl .75s ease-in forwards}
+@keyframes fl{to{transform:translate(150px,-220px) rotate(540deg) scale(.2);opacity:0}}
+.card{background:#1e293b;padding:10px;border-radius:10px;font-size:.8rem;line-height:1.4;margin-top:8px}
+.btn-link{display:block;text-align:center;background:#3b82f6;color:#fff;text-decoration:none;padding:10px;border-radius:10px;font-weight:700;margin-top:8px}
+</style>
+</head>
+<body>
+<h1>♟️ SUPER CHESS</h1>
+<div class="bar"><span id="st">Твой ход</span><span id="sub" style="color:#38bdf8">Слабый бот</span></div>
+<div class="btns"><button onclick="init()">🔄 Новая партия</button></div>
+<div class="wrap" id="wrp"><div class="board" id="brd"></div><div id="fx"></div></div>
+<div class="card">
+<b>🐘 Слон</b> — топает по 1 сек за клетку и трясёт экран.<br>
+<b>🐂 Бык (ладья)</b> — таранит вперёд до 2 любых фигур (даже своих).<br>
+<b>🛡️ Меганайт (конь)</b> — прыгает и откидывает соседей на 1 клетку.<br>
+<b>🍺 Балтика 9 (пешка)</b> — при убийстве рыгает и выкидывает врага за доску!
+<a class="btn-link" href="https://t.me" target="_blank">➕ Предложить новую фигуру автору</a>
+</div>
+<script>
+const DEFS={
+K:{w:'♔',b:'♚'},Q:{w:'♕',b:'♛'},R:{w:'♖',b:'♜'},B:{w:'♗',b:'♝'},N:{w:'♘',b:'♞'},P:{w:'♙',b:'♟'},
+ELE:{w:'🐘',b:'🐘'},BULL:{w:'🐂',b:'🐂'},MEGA:{w:'🛡️',b:'🛡️'},BALT:{w:'🍺',b:'🍺'}
+};
+let B=[],turn='w',sel=null,acts=[],busy=0,over=0;
+const brd=document.getElementById('brd'),fx=document.getElementById('fx'),wrp=document.getElementById('wrp'),st=document.getElementById('st'),sub=document.getElementById('sub');
 
+function init(){
+B=Array.from({length:8},()=>Array(8).fill(null));
+const bb=['R','N','B','Q','K','B','N','R'];
+const wb=['BULL','MEGA','ELE','Q','K','ELE','MEGA','BULL'];
+for(let c=0;c<8;c++){
+B[0][c]={t:bb[c],c:'b'};B[1][c]={t:'P',c:'b'};
+B[6][c]={t:'BALT',c:'w'};B[7][c]={t:wb[c],c:'w'};
+}
+turn='w';sel=null;acts=[];busy=0;over=0;
+st.textContent='Твой ход (Белые)';sub.textContent='Выбери фигуру';draw();
+}
+const ok=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function shake(){wrp.classList.remove('shake');void wrp.offsetWidth;wrp.classList.add('shake');}
+function fxAt(r,c,em,cls='boom'){
+const e=document.createElement('div');e.className=cls;e.textContent=em;
+e.style.left=(c+.5)*12.5+'%';e.style.top=(r+.5)*12.5+'%';fx.appendChild(e);setTimeout(()=>e.remove(),750);
+}
+
+function getActs(r,c){
+const p=B[r][c];if(!p)return[];const t=p.t,res=[],en=p.c==='w'?'b':'w';
+if(t==='Q'||t==='R'||t==='BULL'){
+const dirs=[[1,0],[0,-1],[0,1]];
+if(t!=='BULL')dirs.push([-1,0]);
+for(const[dr,dc]of dirs){
+let nr=r+dr,nc=c+dc;
+while(ok(nr,nc)){
+if(!B[nr][nc])res.push({r:nr,c:nc});
+else{if(B[nr][nc].c===en)res.push({r:nr,c:nc});break;}
+nr+=dr;nc+=dc;
+}
+}
+if(t==='BULL'){
+let nr=r-1,hits=[];
+while(ok(nr,c)){
+const tg=B[nr][c];
+if(!tg)res.push({r:nr,c,crush:[...hits]});
+else{
+if(tg.t==='K'||hits.length>=2)break;
+hits.push({r:nr,c});
+res.push({r:nr,c,crush:[...hits]});
+}
+nr--;
+}
+}
+}
+if(t==='Q'||t==='B'||t==='ELE'){
+for(const[dr,dc]of[[-1,-1],[-1,1],[1,-1],[1,1]]){
+let nr=r+dr,nc=c+dc;
+while(ok(nr,nc)){
+if(!B[nr][nc])res.push({r:nr,c:nc});
+else{if(B[nr][nc].c===en)res.push({r:nr,c:nc});break;}
+nr+=dr;nc+=dc;
+}
+}
+}
+if(t==='N'||t==='MEGA'){
+for(const[dr,dc]of[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]){
+const nr=r+dr,nc=c+dc;
+if(ok(nr,nc)&&(!B[nr][nc]||B[nr][nc].c===en))res.push({r:nr,c:nc});
+}
+}
+if(t==='K'){
+for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+if(!dr&&!dc)continue;const nr=r+dr,nc=c+dc;
+if(ok(nr,nc)&&(!B[nr][nc]||B[nr][nc].c===en))res.push({r:nr,c:nc});
+}
+}
+if(t==='P'||t==='BALT'){
+const dir=p.c==='w'?-1:1,sr=p.c==='w'?6:1;
+if(ok(r+dir,c)&&!B[r+dir][c]){
+res.push({r:r+dir,c});
+if(r===sr&&!B[r+2*dir][c])res.push({r:r+2*dir,c});
+}
+for(const dc of[-1,1]){
+const nr=r+dir,nc=c+dc;
+if(ok(nr,nc)&&B[nr][nc]&&B[nr][nc].c===en)res.push({r:nr,c:nc});
+}
+}
+return res;
+}
+
+function tap(r,c){
+if(over||busy||turn!=='w')return;
+if(sel){
+const a=acts.find(x=>x.r===r&&x.c===c);
+if(a){movePiece(sel.r,sel.c,a);return;}
+}
+if(B[r][c]&&B[r][c].c==='w'){
+sel={r,c};acts=getActs(r,c);sub.textContent='Ходов: '+acts.length;draw();
+}else{sel=null;acts=[];draw();}
+}
+
+async function movePiece(fr,fc,a){
+busy=1;sel=null;acts=[];
+const p=B[fr][fc];
+let cap=B[a.r][a.c];
+
+// Слон топает по 1 секунде за каждую клетку и трясёт экран
+if(p.t==='ELE'){
+const dr=Math.sign(a.r-fr),dc=Math.sign(a.c-fc),steps=Math.abs(a.r-fr);
+let cr=fr,cc=fc;
+for(let s=1;s<=steps;s++){
+sub.textContent=`🐘 Топ-топ (${s}/${steps})...`;
+await sleep(1000);
+B[cr][cc]=null;cr+=dr;cc+=dc;
+if(s===steps)cap=B[cr][cc];
+B[cr][cc]=p;
+shake();fxAt(cr,cc,'👣');draw();
+}
+}else{
+// Бык таранит до 2 фигур на пути
+if(a.crush)a.crush.forEach(x=>{if(B[x.r][x.c])fxAt(x.r,x.c,'💥');B[x.r][x.c]=null;});
+// Балтика 9 при взятии рыгает и выкидывает врага за пределы доски
+if(p.t==='BALT'&&cap){
+fxAt(a.r,a.c,'💨');
+fxAt(a.r,a.c,DEFS[cap.t][cap.c],'fly');
+sub.textContent='🍺 БРЫЫЫГ! Враг вылетел за доску!';
+}
+B[a.r][a.c]=p;B[fr][fc]=null;
+}
+
+// Меганайт приземляется и откидывает все соседние фигуры на 1 клетку
+if(p.t==='MEGA'){
+shake();fxAt(a.r,a.c,'⚡💥');
+const pushed=[];
+for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+if(!dr&&!dc)continue;
+const nr=a.r+dr,nc=a.c+dc;
+if(ok(nr,nc)&&B[nr][nc])pushed.push({r:nr,c:nc,dr,dc,piece:B[nr][nc]});
+}
+for(const item of pushed){
+if(B[item.r][item.c]===item.piece)B[item.r][item.c]=null;
+const tr=item.r+item.dr,tc=item.c+item.dc;
+if(!ok(tr,tc)){
+fxAt(item.r,item.c,DEFS[item.piece.t][item.piece.c],'fly');
+if(item.piece.t==='K'){cap=item.piece;}
+}else if(!B[tr][tc]){
+B[tr][tc]=item.piece;
+}else{
+B[item.r][item.c]=item.piece;
+}
+}
+}
+
+if((p.t==='P'||p.t==='BALT')&&(a.r===0||a.r===7))p.t='Q';
+draw();
+
+if((cap&&cap.t==='K')||!hasKing('b')||!hasKing('w')){
+over=1;busy=0;
+st.textContent=!hasKing('b')?'🏆 ПОБЕДА!':'💀 ПОРАЖЕНИЕ';
+sub.textContent='Нажми Новая партия';return;
+}
+
+turn=turn==='w'?'b':'w';
+busy=0;
+if(turn==='b'){st.textContent='Ход бота...';setTimeout(bot,400);}
+else{st.textContent='Твой ход (Белые)';sub.textContent='Выбери фигуру';}
+}
+
+function hasKing(c){
+for(let r=0;r<8;r++)for(let col=0;col<8;col++)if(B[r][col]&&B[r][col].c===c&&B[r][col].t==='K')return 1;
+return 0;
+}
+
+function bot(){
+if(over)return;const all=[];
+for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(B[r][c]&&B[r][c].c==='b')getActs(r,c).forEach(a=>all.push({fr:r,fc:c,a}));
+if(!all.length){over=1;st.textContent='🏆 ПОБЕДА!';return;}
+// Слабый бот: в 75% случаев делает случайный ход, иногда бьёт
+all.sort((x,y)=>Math.random()-.5);
+if(Math.random()<.25){
+const capMove=all.find(m=>B[m.a.r][m.a.c]);
+if(capMove){movePiece(capMove.fr,capMove.fc,capMove.a);return;}
+}
+movePiece(all[0].fr,all[0].fc,all[0].a);
+}
+
+function draw(){
+brd.innerHTML='';
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+const sq=document.createElement('div');sq.className='sq '+((r+c)%2===0?'l':'d');
+if(sel&&sel.r===r&&sel.c===c)sq.classList.add('sel');
+if(acts.some(x=>x.r===r&&x.c===c))sq.classList.add('mov');
+if(B[r][c])sq.textContent=DEFS[B[r][c].t][B[r][c].c];
+sq.onclick=()=>tap(r,c);brd.appendChild(sq);
+}
+}
+init();
+</script>
+</body>
+</html>
